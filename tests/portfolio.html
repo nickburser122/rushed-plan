@@ -1,0 +1,6 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Solver regression</title></head><body><output></output><script src="../engine.js"></script><script type="module">
+import {runPortfolio} from './portfolio.mjs';
+const summary=JSON.stringify(runPortfolio(Engine));
+document.querySelector('output').textContent=summary;
+console.log(summary);
+</script></body></html>

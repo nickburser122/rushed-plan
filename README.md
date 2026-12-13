@@ -1,6 +1,14 @@
 # مُخطِّط الزيارات الأسبوعية
 
-A single-file planner for one week of visits. It builds visit schedules for clinical and admin teams.
+An Arabic weekly planner for clinical and admin teams. Open `index.html` over HTTP. The screen layout uses `planner.css` and `route.svg`. No new public deployment was made.
+
+## Solver portfolio and import
+
+Source snapshot: https://github.com/nickburser122/rushed-plan (main, bb3ebc0). In addition to the team-first search described below, the engine tries calendar-first assignment with a lower-bounded flow network for weeks without extras. It matches pinned and open seats through person-day nodes to weekly minimum and maximum capacities. Every complete candidate must pass the full checker. The calendar pass is bounded; failure of a flow candidate is not proof that a schedule is impossible. Search also checks remaining minimum targets, streams team combinations, and branches over alternative locations for extra visits. Difficult cases may still return partial results within the time budget.
+
+Backup import accepts native v1–v3 and the Mashwar v1 pin-based format in `.json` or `.txt`. It uses the current week and ignores saved results. Conversion maps enabled people, off days, pools, seat counts, days, pinned people and the numeric weekly cap. Non-strict targets are preferences (`preferredCount`); strict targets are exact. Day caps use this planner’s trip units. Mashwar-specific weights, proximity rules, stability and soft gender policies are not reproduced. A confirmed import saves the prior planner snapshot in `visitplan.beforeImport` and the new one in `visitplan.v2` in browser localStorage. The uploaded example is not bundled.
+
+Run `tests/portfolio.html` over HTTP for the anonymized nine-visit case, its exact-target variant, and flexible coverage, or use `node --test tests/portfolio.test.mjs`. The browser regression passed. Remaining verification: full upstream Node and UI suites and large randomized benchmarks.
 
 ## What it does
 - Builds several valid plans for the week. It respects team makeup (2 clinical + 2 admin at main sites, 2 + 1 at contracted sites by default, overridable per location), days off, the rest rule, mixed-gender rules, near/far preferences, pairing rules, place-conflict rules and each location's repeat settings.

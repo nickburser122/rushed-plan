@@ -52,7 +52,7 @@ return 0;
 while(bfs()){it.fill(0);let f;while((f=dfs(s,1e9))>0)total+=f;}
 return total;
 }
-return{add,flow};
+return{add,flow,edge:()=>cap.length,used:i=>cap[i+1]};
 }
 
 function baseState(){
@@ -736,6 +736,7 @@ const W=QW[state.priority]||QW.balance;
 const t=qualityTerms(p,ref);
 let s=0;
 for(const k in W)s+=W[k]*t[k];
+for(const m of state.members)if(Number.isInteger(m.preferredCount)&&m.vmode==='auto')s+=20*Math.abs((p.counts.get(m.id)||0)-m.preferredCount);
 p.terms=t;
 p.quality=s;
 p.score=-s;
@@ -1101,13 +1102,19 @@ const placed=new Set(),skipped=new Set();
 const maxOf=new Map(state.members.map(m=>[m.id,memberMax(m)]));
 const rnd=cfg.rnd?rand:null;
 const E=state.extraVisits|0;
-let nodes=0,limitHit=false,placedFlex=0;
+let nodes=0,limitHit=false,placedFlex=0,scans=0;
+function expired(){
+if(cfg.deadline&&performance.now()>=cfg.deadline)limitHit=true;
+return limitHit;
+}
+const minimum=new Map(state.members.map(m=>[m.id,memberMin(m)]));
+const constrained=state.members.filter(m=>minimum.get(m.id)>0);
 const special=new Set();
 for(const x of P.list){special.add(x.a);special.add(x.b);}
 for(const c of M.conflicts)for(const id of c.ids)special.add(id);
 for(const g of state.goals){for(const id of g.people||[])special.add(id);for(const id of g.exclude||[])special.add(id);for(const id of g.allowed||[])special.add(id);}
 for(const l of state.locations){for(const id of l.only||[])special.add(id);for(const id of l.ban||[])special.add(id);}
-const sig=new Map(state.members.map(m=>[m.id,special.has(m.id)?'#'+m.id:[m.pool,m.gender,(m.tags||[]).slice().sort().join(','),m.types||'any',m.vmode,m.vmin,m.vmax,JSON.stringify(m.rest||null),m.off.join(','),weekOffDays(m.id).join(','),m.pref||'',(m.prefDays||[]).join(',')].join('|')]));
+const sig=new Map(state.members.map(m=>[m.id,special.has(m.id)?'#'+m.id:[m.pool,m.gender,JSON.stringify(prev.get(m.id)||null),JSON.stringify((m.tags||[]).slice().sort()),m.types||'any',m.vmode,m.vmin,m.vmax,JSON.stringify(m.rest||null),m.off.join(','),weekOffDays(m.id).join(','),m.pref||'',(m.prefDays||[]).join(',')].join('|')]));
 const visKeys=id=>{const v=S.vis.get(id);return v?[...v.keys()]:[];};
 const dkTab=new Map();
 let dkVer=-1;
@@ -1155,7 +1162,7 @@ a[d]=v;
 return v;
 }
 function eligOf(m,l){
-const k=m.id*100000+l.id;
+const k=m.id+':'+l.id;
 let v=eligTab.get(k);
 if(v===undefined){v=eligibleFor(m,l);eligTab.set(k,v);}
 return v;
@@ -1183,7 +1190,8 @@ const gr=new Map();
 const rows=list.filter(m=>!reqIds.has(m.id)).map(m=>{
 const key=dynKey(m);
 if(rnd&&!gr.has(key))gr.set(key,rnd());
-return{m,c:S.cnt.get(m.id)||0,p:pen(m,u,d),key,g:rnd?gr.get(key):0};
+const count=S.cnt.get(m.id)||0;
+return{m,c:count-8*Math.max(0,minimum.get(m.id)-count),p:pen(m,u,d),key,g:rnd?gr.get(key):0};
 });
 rows.sort((a,b)=>a.c-b.c||a.p-b.p||a.g-b.g||(a.key<b.key?-1:a.key>b.key?1:0)||a.m.id-b.m.id);
 return{list:rows.map(x=>x.m),keys:rows.map(x=>x.key)};
@@ -1194,6 +1202,7 @@ if(need<0)return;
 const o=order(cand[1].concat(cand[2]));
 if(o.list.length<need)return;
 for(const pick of combOf(o.list,o.keys,need)){
+if((++scans&255)===0&&expired())return;
 const team=reqM.concat(pick);
 if(P.hardAny&&!pairTeamOK(P,team.map(m=>m.id)))continue;
 yield team;
@@ -1208,9 +1217,9 @@ const o1=order(cand[1]),o2=order(cand[2]);
 if(o1.list.length<n1||o2.list.length<n2)return;
 const gAct=genderActive(u.loc),cfg2=gAct?genderCfgOf(u.loc):null,nAct=needsActive(u.loc);
 const plain=!gAct&&!nAct&&!P.hardAny;
-const c2=[...combOf(o2.list,o2.keys,n2)];
 for(const a of combOf(o1.list,o1.keys,n1)){
-for(const b of c2){
+for(const b of combOf(o2.list,o2.keys,n2)){
+if((++scans&255)===0&&expired())return;
 const team=reqM.concat(a,b);
 if(!plain){
 if(P.hardAny&&!pairTeamOK(P,team.map(m=>m.id)))continue;
@@ -1223,6 +1232,8 @@ yield team;
 }
 const plainTeams=new Map();
 function hasTeam(u,d,exact){
+if(limitHit)return false;
+for(const id of u.req){const m=byId(id);if(!m||!memberOK(m,u,d))return false;}
 let c1=0,c2=0;
 for(const m of state.members)if(memberOK(m,u,d)){if(m.pool===1)c1++;else c2++;}
 if(u.custom){if(c1+c2<u.custom.size)return false;}
@@ -1319,7 +1330,7 @@ if(u.flex)placedFlex--;
 }
 const sameRules=DR.filter(r=>r.kind==='sameDay');
 function sameDayOK(){
-if(!sameRules.length)return true;
+if(!sameRules.length||placedFlex<E)return true;
 for(const r of sameRules){
 let all=true;
 for(const [lid,arr] of unitsOfLoc)if((r.A.has(lid)||r.B.has(lid))&&arr.some(u=>!u.flex&&!placed.has(u.uid)&&!skipped.has(u.uid))){all=false;break;}
@@ -1346,6 +1357,28 @@ if(c<=best)continue;
 if(restFine(dd,pv,r))best=c;
 }
 return best;
+}
+function targetsPossible(mand,doms){
+if(!constrained.length||placedFlex<E)return true;
+const seats=[0,0,0],need=[0,0,0];
+for(const u of mand){
+if(u.custom)seats[0]+=u.custom.size;
+else{seats[1]+=u.shape[1];seats[2]+=u.shape[2];}
+}
+for(const m of constrained){
+const remaining=minimum.get(m.id)-(S.cnt.get(m.id)||0);
+if(remaining<=0)continue;
+if(minimum.get(m.id)>maxOf.get(m.id))return false;
+need[m.pool]+=remaining;
+const available=new Set();
+for(const u of mand){
+if(!u.custom&&!u.shape[m.pool])continue;
+if(!u.req.includes(m.id)&&(u.custom?u.custom.size===u.req.length:u.req.filter(id=>byId(id)?.pool===m.pool).length>=u.shape[m.pool]))continue;
+for(const d of doms.get(u.uid))if(memberOK(m,u,d))available.add(d);
+}
+if(available.size<remaining||maxAddDays(m,[...available])<remaining)return false;
+}
+return Math.max(0,need[1]-seats[1])+Math.max(0,need[2]-seats[2])<=seats[0];
 }
 function supplyOK(undecided,doms){
 if(!undecided.length)return true;
@@ -1401,7 +1434,7 @@ for(const d of dsorted){
 for(const team of teamsFor(u,d)){
 if(limitHit)return true;
 nodes++;
-if(nodes>cfg.nodeLimit||(cfg.deadline&&(nodes&63)===0&&performance.now()>cfg.deadline)){limitHit=true;return true;}
+if(nodes>cfg.nodeLimit||((nodes&15)===0&&expired())){limitHit=true;return true;}
 apply(u,d,team);
 let ok=false;
 if(sameDayOK())ok=next();
@@ -1447,27 +1480,31 @@ if(better){pick=u;pd=dm;}
 }
 if(mand.length&&!pick)return false;
 if(mand.length){
-if(!supplyOK(mand,doms))return false;
+if(!targetsPossible(mand,doms)||!supplyOK(mand,doms))return false;
 if(M.useAll){
 const open=days.filter(d=>!S.dayLocs.has(d)||S.dayLocs.get(d).size===0).length;
-if(mand.length<open)return false;
+if(mand.length+E-placedFlex<open)return false;
 }
 const exactD=domain(pick,true);
 if(!exactD.length){W.set(pick.uid,(W.get(pick.uid)||0)+1);return false;}
 return tryUnit(pick,exactD,recFeasible);
 }
 if(placedFlex<E){
-let fp=null,fd=null;
+const choices=[];
 for(const u of undecided){
 if(!u.flex)continue;
 const p=predOf(u);
 if(p&&!placed.has(p.uid))continue;
 const dm=domain(u);
 if(!dm.length)continue;
-if(!fp||dm.length<fd.length){fp=u;fd=dm;}
+choices.push({u,dm});
 }
-if(!fp)return false;
-return tryUnit(fp,fd,recFeasible);
+choices.sort((a,b)=>a.dm.length-b.dm.length);
+for(const {u,dm} of choices){
+if(tryUnit(u,dm,recFeasible))return true;
+if(limitHit)return true;
+}
+return false;
 }
 const rows=leafPlan();
 const plan=planFromRows(M,rows,SOLVE_REF);
@@ -1475,7 +1512,7 @@ if(plan.eval.hardCount===0){found={rows,plan};return true;}
 return false;
 }
 function recMax(){
-if(limitHit)return true;
+if(expired())return true;
 const auto=[];
 let pick=null,pd=null;
 const doms=new Map();
@@ -1510,14 +1547,15 @@ if(better){pick=u;pd=dm;}
 const cur=objOf();
 if(!pick){
 if(M.fairSpread>0&&fairExcess(leafPlan(),M.fairActive,M.fairSpread)>0)return false;
+if(sameRules.length&&days.some(d=>dayRulesHit(sameRules,[...(S.dayLocs.get(d)||new Map()).keys()],['sameDay'])>0))return false;
 if(!best||lexGT(cur,best.obj))best={obj:cur,rows:leafPlan(),uids:S.rows.map(r=>r.u.uid)};
 return false;
 }
 const newLocs=new Set();
 let gUb=cur[1],pUb=cur[2],prUb=cur[3],flexLeft=E-placedFlex;
 for(const u of live){
-if(u.flex){if(flexLeft>0){flexLeft--;pUb++;prUb+=prioW(u);}continue;}
-if(u.idx===0&&!coveredLocs.has(u.loc.id))newLocs.add(u.loc.id);
+if(u.flex){if(flexLeft>0){flexLeft--;pUb++;prUb+=3;}continue;}
+if(!coveredLocs.has(u.loc.id))newLocs.add(u.loc.id);
 if(u.goal)gUb++;
 pUb++;prUb+=prioW(u);
 }
@@ -1530,7 +1568,7 @@ for(const d of dsorted){
 for(const team of teamsFor(pick,d)){
 if(limitHit){result=true;return true;}
 nodes++;
-if(nodes>cfg.nodeLimit||(cfg.deadline&&(nodes&63)===0&&performance.now()>cfg.deadline)){limitHit=true;result=true;return true;}
+if(nodes>cfg.nodeLimit||((nodes&15)===0&&expired())){limitHit=true;result=true;return true;}
 apply(pick,d,team);
 if(sameDayOK())recMax();
 undo(pick,d,team);
@@ -1545,7 +1583,87 @@ return limitHit;
 for(const u of auto)skipped.delete(u.uid);
 }
 }
-const noProgress=()=>false;
+function matchWeek(){
+const people=M.members;
+const n=people.length;
+const slots=[];
+for(const r of S.rows){
+const left=r.u.custom?[r.u.custom.size]:[0,r.u.shape[1],r.u.shape[2]];
+for(const id of r.u.req){
+const m=byId(id);
+if(!m||--left[r.u.custom?0:m.pool]<0)return false;
+slots.push({r,id,count:1});
+}
+left.forEach((count,pool)=>{if(count)slots.push({r,pool,count});});
+}
+const base=3+slots.length,memberBase=base+7*n;
+const D=Dinic(memberBase+n),links=[];
+let need=0,lower=0;
+for(let j=0;j<n;j++){
+const m=people[j],lo=minimum.get(m.id),hi=Math.min(days.length,maxOf.get(m.id));
+if(lo>hi)return false;
+lower+=lo;
+D.add(memberBase+j,1,lo);
+D.add(memberBase+j,2,hi-lo);
+for(const d of days)D.add(base+7*j+d,memberBase+j,1);
+}
+for(let i=0;i<slots.length;i++){
+if(expired())return false;
+const {r,id,pool,count}=slots[i];
+need+=count;
+D.add(0,3+i,count);
+const choices=[];
+for(let j=0;j<n;j++){
+const m=people[j];
+if(id!=null?m.id!==id:pool&&m.pool!==pool)continue;
+if(!memberOK(m,r.u,r.d))continue;
+choices.push({j,m,cost:pen(m,r.u,r.d)+(rnd?rnd():0)});
+}
+if(choices.length<count)return false;
+choices.sort((a,b)=>a.cost-b.cost);
+for(const {j,m} of choices){
+links.push({r,m,e:D.edge()});
+D.add(3+i,base+7*j+r.d,1);
+}
+}
+if(lower>need)return false;
+D.add(2,1,need-lower);
+if(D.flow(0,1)!==need)return false;
+for(const {r,m,e} of links)if(D.used(e))r.team.push(m);
+const rows=leafPlan();
+for(const r of S.rows)r.team.length=0;
+const plan=planFromRows(M,rows,SOLVE_REF);
+if(plan.eval.hardCount)return false;
+found={rows,plan};
+return true;
+}
+function calendarSearch(){
+if(++nodes>cfg.nodeLimit||expired())return false;
+let pick=null,options=null;
+for(const u of units){
+if(placed.has(u.uid)||u.flex)continue;
+const p=predOf(u);
+if(p&&!placed.has(p.uid))continue;
+const dm=domain(u);
+if(!dm.length)return false;
+if(!pick||dm.length<options.length){pick=u;options=dm;}
+}
+if(!pick)return matchWeek();
+const load=d=>S.rows.reduce((sum,r)=>sum+(r.d===d?(r.u.custom?r.u.custom.size:shapeSize(r.u.shape)):0),0);
+const order=options.map(d=>({d,cost:dayCost(pick,d)+load(d)+(rnd?rnd()*8:0)})).sort((a,b)=>a.cost-b.cost);
+for(const {d} of order){
+apply(pick,d,[]);
+const ok=sameDayOK()&&calendarSearch();
+undo(pick,d,[]);
+if(ok)return true;
+if(limitHit||nodes>cfg.nodeLimit)return false;
+}
+return false;
+}
+if(cfg.mode==='calendar'){
+calendarSearch();
+return found?{status:'found',...found,nodes}:{status:'limit',nodes};
+}
 if(cfg.mode==='max'){
 recMax();
 if(best){
@@ -1576,15 +1694,29 @@ return luby(i-(1<<(k-1))+1);
 function v3Feasible(units,budgetNodes,hardDeadline,seedBase){
 let spent=0;
 const weights=new Map();
-const first=v3Search(units,{mode:'feasible',nodeLimit:Math.min(400,Math.round(budgetNodes*0.3)),deadline:hardDeadline,rnd:false,weights});
+const begin=performance.now(),span=Math.max(0,hardDeadline-begin);
+const calendar=(fraction,random)=>{
+const r=v3Search(units,{mode:'calendar',nodeLimit:Math.min(450,Math.ceil(budgetNodes/6)),deadline:begin+span*fraction,rnd:random});
+spent+=r.nodes;
+return r.status==='found'?{status:'found',res:r,spent}:null;
+};
+if(!state.extraVisits&&state.members.some(m=>memberMin(m)>0)){
+const matched=calendar(0.12,false);
+if(matched)return matched;
+}
+const first=v3Search(units,{mode:'feasible',nodeLimit:Math.min(400,Math.round(budgetNodes*0.3)),deadline:begin+span*0.45,rnd:false,weights});
 spent+=first.nodes;
 if(first.status==='found')return{status:'found',res:first,spent};
 if(first.status==='none')return{status:'none',spent};
+if(!state.extraVisits&&performance.now()<hardDeadline){
+const matched=calendar(0.65,true);
+if(matched)return matched;
+}
 for(let i=1;spent<budgetNodes&&performance.now()<hardDeadline;i++){
 reseed((seedBase+i*7919)>>>0);
 const fresh=i%3===0;
 const r=v3Search(units,{mode:'feasible',nodeLimit:Math.min(120*luby(i),budgetNodes-spent+1),deadline:hardDeadline,rnd:true,weights:fresh?new Map():weights,jitter:fresh});
-spent+=r.nodes;
+spent+=Math.max(1,r.nodes);
 if(r.status==='found')return{status:'found',res:r,spent};
 if(r.status==='none')return{status:'none',spent};
 }
@@ -1596,13 +1728,13 @@ return withModel3(()=>{
 const t0=performance.now();
 const budget=o.timeBudgetMs==null?800:o.timeBudgetMs;
 const hard=t0+Math.max(budget*1.15,200);
-const seed=o.seed==null?20241028:o.seed;
+const seed=o.seed==null?(state.solver.lockSeed?state.solver.seed:20241028):o.seed;
 reseed(seed);
 const requested=totalRequested();
 const units=v3Units(compileGoals().list);
 if(!state.members.length||!units.length)return{requested,capacity:0,exact:true,ub:0};
 const nodes=Math.max(1000,Math.round(budget*V3_NPMS));
-const fe=v3Feasible(units,nodes,hard,seed);
+const fe=v3Feasible(units,nodes,t0+budget*0.8,seed);
 if(fe.status==='found')return{requested,capacity:requested,exact:true,ub:requested};
 const mx=v3Search(units,{mode:'max',nodeLimit:nodes,deadline:hard,rnd:false});
 const cap=mx.plan?mx.plan.rows.length:0;
@@ -1619,7 +1751,7 @@ return withModel3(()=>{
 const t0=performance.now();
 const budget=o.timeBudgetMs!=null?o.timeBudgetMs:(SOLVER_MS[state.solver.budget]||1500);
 const hard=t0+Math.max(budget*1.15,300);
-const seed=o.seed==null?20241028:o.seed;
+const seed=o.seed==null?(state.solver.lockSeed?state.solver.seed:20241028):o.seed;
 const want=o.plans||state.solver.plans||6;
 reseed(seed);
 const requested=totalRequested();
@@ -1661,11 +1793,18 @@ return finish(picked[0].eval.clean?'optimal':'feasible',picked,{achieved:request
 const mx=v3Search(units,{mode:'max',nodeLimit:totalNodes,deadline:hard,rnd:false});
 const firstPlanMs=Math.round(performance.now()-t0);
 const plan0=mx.plan;
+if(plan0&&plan0.rows.length===requested&&plan0.eval.hardCount===0){
+const picked=gather(mx,units);
+const wanted=state.locations.filter(l=>l.visits>0).length;
+return finish(picked[0].eval.clean?'optimal':'feasible',picked,{achieved:requested,firstPlanMs,coverage:{covered:wanted,wanted}});
+}
 if(!plan0||!plan0.rows.length){
+if(fe.status==='limit')mx.exact=false;
 const un0=units.filter(u=>!u.flex).map(u=>({locId:u.loc.id,idx:u.idx,goal:u.goal,reasons:[]}));
 if(o.explain!==false)explainUnplaced(units,[],un0,seed,performance.now()+(o.explainMs==null?Math.min(1500,Math.max(600,budget)):o.explainMs),0);
 return finish(fe.status==='none'&&mx.exact?'infeasible_proven':'partial',[],{achieved:0,unplaced:un0,exact:mx.exact,firstPlanMs});
 }
+if(fe.status==='limit')mx.exact=false;
 const placedUnits=units.filter(u=>mx.uids.includes(u.uid));
 const picked=gather({plan:plan0},placedUnits);
 const un=units.filter(u=>!mx.uids.includes(u.uid)&&!u.flex).map(u=>({locId:u.loc.id,idx:u.idx,goal:u.goal,reasons:[]}));
@@ -1881,7 +2020,28 @@ const sd=o.seed!=null?o.seed:(E.state.solver.lockSeed?E.state.solver.seed:1);
 E.reseed(sd);
 return E.solveNow(o);
 }
+function fromMashwar(file,weekStart){
+const d=file.data,s=d.set;
+if(file.v!==1||d.v!==1||d.days.length!==7||d.rules.some(r=>r.t!=='pin'||r.s!==1))throw Error('Unsupported backup');
+const id=x=>{if(!/^x\d+$/.test(x))throw Error('Invalid ID');return Number(x.slice(1));};
+const members=d.people.filter(m=>m.on).map(m=>({id:id(m.id),name:m.name,pool:m.pool+1,gender:m.g==='f'?'F':'M',off:m.off,pref:m.fav==='any'?'':m.fav,vmode:m.target!=null&&s.strictT?'exact':'auto',vmin:s.strictT?m.target:0,preferredCount:m.target}));
+const locations=d.places.map(l=>{
+const [c,a]=s.team[l.type];
+const seats={1:l.c??c,2:l.a??a};
+return{id:id(l.id),name:l.name,dist:l.dist,type:l.type==='con'?'contracted':'main',allowedDays:l.day<0?[]:[l.day],seats,visits:1,genderRule:!!s.genS&&seats[1]+seats[2]>1};
+});
+const goals=[];
+for(const r of d.rules){
+const loc=id(r.b),person=id(r.a);
+if(!locations.some(l=>l.id===loc)||!members.some(m=>m.id===person))throw Error('Invalid pin');
+let goal=goals.find(g=>g.loc===loc);
+if(!goal){goal={id:goals.length+1,loc,on:true,people:[],days:[]};goals.push(goal);}
+goal.people.push(person);
+}
+return{v:3,weekStart,members,locations,goals,days:d.days.map(x=>({on:x.on,max:x.cap||0})),cap:{mainPerDay:6,conPerDay:6,dayMax:10,even:true},gmaxOn:s.cap>0,gmax:s.cap,rest:{rest:s.cons===2?1:0,maxRun:1},solver:{seed:d.seed,budget:s.effort===2?'thorough':'normal'},autoRegen:d.live,dup:{spread:'avoid'}};
+}
 function createFromSaved(saved,opts){
+if(saved&&saved.app==='mashwar')saved=fromMashwar(saved);
 const st=baseState();
 const E=createEngine(st,opts);
 E.applySaved(saved,saved&&saved.v===1);
@@ -1892,5 +2052,5 @@ const E=createFromSaved(saved);
 return E.saveObject();
 }
 
-return{solve,SOLVER_MS,DAYS,DAY_SHORT,THU,DISTL,ar,clamp,mulberry32,isoD,baseState,createEngine,createFromSaved,migrate};
+return{solve,fromMashwar,SOLVER_MS,DAYS,DAY_SHORT,THU,DISTL,ar,clamp,mulberry32,isoD,baseState,createEngine,createFromSaved,migrate};
 });
